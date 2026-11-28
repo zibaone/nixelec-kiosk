@@ -1017,6 +1017,20 @@ in
       '';
     };
 
+    # Kodi en GBM/libinput perd ses périphériques d'entrée à la reprise et ne
+    # les rouvre pas : la télécommande ne répond plus. Mesuré le 2026-11-28 sur
+    # H96 : plus aucun fd /dev/input/event* dans le process Kodi après le
+    # réveil, présent de nouveau après `systemctl restart kodi-gbm`. C'est une
+    # limite connue de Kodi standalone/GBM ; le remède documenté en amont
+    # (kodi-standalone-service) est de redémarrer Kodi au réveil. On le fait
+    # dans une unité transitoire : la transaction de veille ne doit jamais
+    # attendre un job (même piège que le rechargement WiFi).
+    powerManagement.resumeCommands = lib.mkAfter ''
+      ${config.systemd.package}/bin/systemd-run --no-block --collect \
+        --unit=kodi-restart-on-resume --property=RuntimeMaxSec=120 \
+        ${pkgs.bash}/bin/bash -c '${config.systemd.package}/bin/systemctl is-active --quiet kodi-gbm && ${config.systemd.package}/bin/systemctl restart kodi-gbm || true'
+    '';
+
     users.users.${cfg.user} = {
       isNormalUser = true;
       home = cfg.home;
