@@ -60,24 +60,28 @@ arrêter `kodi-gbm` avant de s'en servir pour un essai manuel.
 | Carte | RAM | Candidat | Raison |
 |---|---|---|---|
 | Orange Pi Zero 3 | 4 Go | `3840x2160@50` | scanout 4K déjà prouvé sur cette carte ; 50 Hz aligne les sources 25p sans cadence 3:2 |
-| Transpeed 8K618-T | 4 Go | `3840x2160@50` | panfrost opérationnel (Mali-G31 MC1) ; même raison 50 Hz |
-| H96 Max H618 | 2 Go | `3840x2160@30` | marge mémoire faible ; 30 Hz suffit à un GUI et laisse le plus de bande passante au plan vidéo |
+| Transpeed 8K618-T | 4 Go | `3840x2160@50` | **mesuré au boot le 2026-11-29** : GUI 4K50 natif, 116 % CPU, 69,7 °C, 0 erreur EGL/DRM, 0 redémarrage ; panfrost opérationnel (Mali-G31 MC1) |
+| H96 Max H618 | 2 Go | `3840x2160@30` | marge mémoire faible ; 30 Hz suffit à un GUI et laisse le plus de bande passante au plan vidéo — **non mesuré** |
 
 `3840x2160@60` est exposé par les trois EDID mais n'est pas candidat : le
-débit GPU et la thermique n'ont pas été mesurés. Aucune de ces valeurs n'est
-active : le défaut publié par les familles reste `1920x1080@60`, et le
-changement se fait par carte, après mesure.
+débit GPU et la thermique n'ont pas été mesurés. Le changement se fait par
+carte, après mesure ; le défaut des familles reste `1920x1080@60`.
 
 ## Ce qui reste non mesuré
 
-- UI 4K réelle sur les trois cartes : fps, CPU, RSS, thermique ;
-- stabilité au changement de mode à chaud (1080 ↔ 4K), y compris le bug 50 Hz
-  entrelacé déjà observé sur un kiosque meson (`eglSwapBuffers` en
-  `EGL_BAD_ALLOC` après un basculement de fréquence en lecture) ;
-- 4K60 et HDR (hors périmètre : le chemin mainline ne porte pas de métadonnées
-  HDR) ;
-- interaction avec le décodage 4K : GUI et plan vidéo se disputent la bande
-  passante DRM, aucune mesure de drops dans cette configuration.
+- **UI 4K réelle** : mesurée sur la **Transpeed** seulement (4K50 natif, 116 %
+  CPU, 69,7 °C, stable au boot) ; H96 et Zero 3 non mesurées. Le fps UI à
+  l'écran reste non mesurable en SSH (pas de compteur Kodi exploitable).
+- **Changement de mode à chaud** : **non supporté** sur la Transpeed —
+  `videoscreen.resolution` en cours de session produit des commits atomiques
+  ERANGE/ENOSPC puis `eglSwapBuffers failed (EGL_BAD_ALLOC)` ; le mode 4K ne
+  s'applique qu'au boot par `video=`. Le bug de fréquence 50 Hz reste ouvert.
+- **4K60 et HDR** (hors périmètre : le chemin mainline ne porte pas de
+  métadonnées HDR) ;
+- **Interaction avec le décodage 4K** : GUI et plan vidéo se disputent la
+  bande passante DRM, aucune mesure de drops dans cette configuration ;
+- **Audio HDMI et CEC en 4K** : non vérifiés à ce mode.
+
 
 Voir le protocole et la baseline 1080p côté flotte :
 `HavenOS/docs/diagnostics/kiosque-4k-20261129.md`.
