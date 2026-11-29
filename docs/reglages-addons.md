@@ -170,7 +170,11 @@ ci-dessus.
   actif.
 - **Permissions.** Le 0600 couvre aussi `addon_data/skin.estuary/settings.xml`
   et le fichier écrit par la sonde `avoid_video_codecs` : même contenu
-  potentiellement sensible, même règle.
+  potentiellement sensible, même règle. Il ne suffit pas de chmod au
+  démarrage : Kodi réécrit `guisettings.xml` **par renommage**, donc le mode
+  du nouveau fichier vient de l'umask du service. `kodi-gbm` porte
+  `UMask=0077` ; sans lui le 0600 était perdu à la première sauvegarde
+  (mesuré : 600 → 644 en cinq secondes sur une carte).
 - **Hors gate : les ids de skin.** `homeMenu.hidden` n'écrit pas un réglage
   d'addon déclaré (Estuary n'a pas de `resources/settings.xml`) : le gate ne
   peut pas le couvrir. Un check séparé (`home-menu-ids`) compare les ids
