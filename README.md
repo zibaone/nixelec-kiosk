@@ -19,7 +19,8 @@ Une couche ne connaît que celle du dessous. La couche carte publie des
 **faits** (`nixelec.platform.*`), le kiosque consomme des **options**
 (`nixelec.kiosk.*`), et la recopie de l'un vers l'autre — le câblage — vit
 dans le profil de flotte, seul fichier qui voit les deux étages. Détail et
-pièges : [`docs/contrat.md`](docs/contrat.md).
+pièges : [`docs/contrat.md`](docs/contrat.md) ; sortie HDMI (mode 4K, limites
+par carte) : [`docs/sortie-hdmi.md`](docs/sortie-hdmi.md).
 
 ## Ce que le dépôt fournit
 

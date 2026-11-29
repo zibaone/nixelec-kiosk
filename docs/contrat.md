@@ -21,7 +21,7 @@ importer la couche kiosque — la dépendance s'inverserait.
 |---|---|---|---|
 | `cecDriver` | `nullOr str` | `null` | module noyau CEC (`dw-hdmi-cec`, `cec-meson-ao`…) ; `null` = pas de CEC noyau (adaptateur libCEC USB possible) |
 | `hdmiConnector` | `nullOr str` | `null` | nom noyau du connecteur (`HDMI-A-1`), sans préfixe carte |
-| `videoMode` | `nullOr str` | `null` | mode préféré (`1920x1080@60`) ; préférence, jamais de suffixe `D` |
+| `videoMode` | `nullOr str` | `null` | mode préféré (`1920x1080@60`, `3840x2160@50`) ; préférence, jamais de suffixe `D` — voir `docs/sortie-hdmi.md` |
 | `watchdog.enable` | `bool` | `false` | watchdog matériel **prouvé** sur la carte |
 | `watchdog.maxTimeout` | `nullOr int` | `null` | plafond matériel en secondes (`max_timeout`) |
 | `kodiPackage` | `nullOr package` | `null` | paquet Kodi qui décode sur cette plateforme |
@@ -54,6 +54,19 @@ nixelec.kiosk = {
 `cec.connector` attend le nom **sysfs complet** (`card0-HDMI-A-1`) ; le fait
 `hdmiConnector` est le nom noyau (`HDMI-A-1`), d'où la composition. L'index de
 carte vaut `0` sur toutes les cibles actuelles (un seul GPU).
+
+### Le mode de sortie
+
+Le même fait `videoMode` alimente `video=${hdmiConnector}:${videoMode}`. La
+composition vit chez le consommateur : `nixelec.kiosk.extraKernelParams` quand
+l'hôte n'a pas d'autre paramètre noyau à poser, ou directement
+`boot.kernelParams` quand le profil possède déjà cette liste (cas du profil
+kiosque HavenOS).
+
+Le mode est une préférence, jamais un forçage : pas de suffixe `D`. Et il ne
+règle **pas** la résolution du GUI : `videoscreen.limitguisize` reste une
+décision d'hôte, sinon une sortie 4K n'affiche qu'un GUI 1080 upscalé. Limites
+par carte, commandes de vérification et pièges : `docs/sortie-hdmi.md`.
 
 ## Options du kiosque (`nixelec.kiosk.*`)
 
