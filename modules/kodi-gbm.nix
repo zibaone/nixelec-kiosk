@@ -1027,6 +1027,11 @@ in
       serviceConfig = {
         User = cfg.user;
         Group = "users";
+        # Kodi réécrit guisettings.xml par renommage d'un fichier temporaire :
+        # le mode du nouveau fichier vient de l'umask, pas de l'ancien. Sans
+        # cette ligne, le 0600 posé par `kodi-settings` est perdu dès la
+        # première sauvegarde (mesuré sur H96 #2 : 600 → 644 en 5 s).
+        UMask = "0077";
         PAMName = "login";
         # Les greffons vivent dans /nix/store (lecture seule) : Python ne peut
         # pas écrire `__pycache__` à côté d'eux et recompile toute la chaîne
