@@ -161,6 +161,92 @@ let
       ${literalLines}${fileLines}
     ''
   ) addonNames;
+
+  # Les sources vidéo sont un fichier de *premier* démarrage : Kodi réécrit
+  # `sources.xml` à l'arrêt, et l'écraser perdrait les sources ajoutées depuis
+  # l'interface. On ne le pose donc que s'il est absent.
+  xmlEscape = lib.replaceStrings [ "&" "<" ">" "\"" "'" ] [ "&amp;" "&lt;" "&gt;" "&quot;" "&apos;" ];
+
+  sourcesXml = pkgs.writeText "kodi-sources.xml" ''
+    <?xml version="1.0" encoding="UTF-8" standalone="yes" ?>
+    <sources>
+        <programs>
+            <default pathversion="1"></default>
+        </programs>
+        <video>
+            <default pathversion="1"></default>
+    ${lib.concatStrings (
+      lib.mapAttrsToList (name: path: ''
+        <source>
+            <name>${xmlEscape name}</name>
+            <path pathversion="1">${xmlEscape path}</path>
+            <allowsharing>true</allowsharing>
+        </source>
+      '') cfg.sources
+    )}
+        </video>
+        <music>
+            <default pathversion="1"></default>
+        </music>
+        <pictures>
+            <default pathversion="1"></default>
+        </pictures>
+        <files>
+            <default pathversion="1"></default>
+        </files>
+    </sources>
+  '';
+
+  sourcesScript = lib.optionalString (cfg.sources != { }) ''
+    sources_file="${cfg.home}/.kodi/userdata/sources.xml"
+    if [ ! -f "$sources_file" ]; then
+      ${pkgs.coreutils}/bin/install -m 0644 ${sourcesXml} "$sources_file"
+    fi
+  '';
+
+  # Sonde V4L2 : demander au décodeur ce qu'il expose réellement, au lieu de
+  # faire confiance à la liste déclarée par la famille. Les codecs absents sont
+  # écrits dans le réglage que lit la retouche sendtokodi (repli : liste
+  # déclarée au build). Une sonde en échec n'écrit rien et le dit.
+  probeScript = lib.optionalString cfg.video.probeV4L2 ''
+    probe_settings="${cfg.home}/.kodi/userdata/addon_data/${cfg.video.probeAddon}/settings.xml"
+    if formats=$(${pkgs.v4l-utils}/bin/v4l2-ctl -d "${cfg.video.probeDevice}" --list-formats-out 2>/dev/null) \
+       && [ -n "$formats" ]; then
+      # Fourcc stateless (S264, VP9F…) et stateful (H264, VP90…) : cedrus
+      # expose les premiers, les pilotes stateful les seconds.
+      missing=""
+      found=0
+      for pair in "av01:AV1F|AV10" "vp9:VP9F|VP90" "vp8:VP8F|VP80" \
+                  "hevc:S265|HEVC" "avc1:S264|H264"; do
+        codec=''${pair%%:*}
+        fourcc=''${pair#*:}
+        if printf '%s' "$formats" | ${pkgs.gnugrep}/bin/grep -qE "$fourcc"; then
+          found=$((found + 1))
+        else
+          missing="$missing,$codec"
+        fi
+      done
+      avoid=''${missing#,}
+      [ -z "$avoid" ] && avoid=none
+      if [ "$found" -eq 0 ]; then
+        echo "kodi-gbm: sonde V4L2 sans format reconnu, liste déclarée conservée"
+      else
+        echo "kodi-gbm: sonde V4L2 -> codecs non exposés : $avoid"
+        ${pkgs.coreutils}/bin/mkdir -p "$(${pkgs.coreutils}/bin/dirname "$probe_settings")"
+        if [ ! -f "$probe_settings" ]; then
+          printf '%s\n' '<settings version="2">' \
+            "  <setting id=\"avoid_video_codecs\">$avoid</setting>" \
+            '</settings>' > "$probe_settings"
+        elif ${pkgs.gnugrep}/bin/grep -q 'id="avoid_video_codecs"' "$probe_settings"; then
+          ${pkgs.gnused}/bin/sed -i -E 's#(<setting id="avoid_video_codecs"[^>]*>)[^<]*#\1'"$avoid"'#' "$probe_settings"
+        else
+          ${pkgs.gnused}/bin/sed -i "s#</settings>#  <setting id=\"avoid_video_codecs\">$avoid</setting>\n</settings>#" "$probe_settings"
+        fi
+      fi
+    else
+      echo "kodi-gbm: sonde V4L2 indisponible, liste déclarée conservée"
+    fi
+  '';
 in
 {
   imports = [ ./platform.nix ];
@@ -276,6 +362,20 @@ in
         generation, the activation unit restarts it once. Set it when
         `package` is a wrapper whose store path does not change between
         generations; `null` disables the reconciliation.
+      '';
+    };
+
+    sources = lib.mkOption {
+      type = lib.types.attrsOf lib.types.str;
+      default = { };
+      example = lib.literalExpression ''{ "Téléchargements" = "/var/lib/kodi/Downloads"; }'';
+      description = ''
+        Video sources written to `userdata/sources.xml` on first start, as
+        name → path. Kodi only lists folders declared as sources; a download
+        directory that exists on disk stays invisible in the Videos menu
+        otherwise. The file is created only when it is absent: Kodi rewrites
+        it at shutdown, and overwriting it would drop the sources added from
+        the interface.
       '';
     };
 
@@ -458,6 +558,28 @@ in
           continue, là où le décodage logiciel ne fuit pas (HavenOS, HANDOFF
           §C1 bis). À activer par hôte, pas pour la flotte.
         '';
+      };
+
+      probeV4L2 = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = ''
+          Probe the V4L2 decoder before Kodi starts and write the codecs it
+          does not expose to the add-on's `avoid_video_codecs` setting. A
+          failed probe leaves the declared list untouched and says so.
+        '';
+      };
+
+      probeDevice = lib.mkOption {
+        type = lib.types.str;
+        default = "/dev/video0";
+        description = "V4L2 device probed when `probeV4L2` is enabled.";
+      };
+
+      probeAddon = lib.mkOption {
+        type = lib.types.str;
+        default = "plugin.video.sendtokodi";
+        description = "Add-on whose `avoid_video_codecs` setting receives the probe result.";
       };
     };
 
@@ -749,6 +871,14 @@ in
         # every restart.
         SuccessExitStatus = [ 143 ];
       };
+
+      # Sources vidéo et sonde V4L2 : au démarrage de *Kodi*, pas au boot, pour
+      # que le réglage sendtokodi soit réaligné après chaque redémarrage (Kodi
+      # réécrit userdata à l'arrêt). Le script tourne en tant que `cfg.user`.
+      preStart = ''
+        ${sourcesScript}
+        ${probeScript}
+      '';
     };
 
     # Kodi rewrites guisettings.xml on shutdown, so the managed settings
