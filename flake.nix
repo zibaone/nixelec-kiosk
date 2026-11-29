@@ -150,6 +150,40 @@
             ];
           };
 
+          # Configuration qui masque les douze entrées : sert à vérifier que
+          # les ids écrits sont bien ceux qu'Estuary interroge.
+          homeMenuConfig = nixpkgs.lib.nixosSystem {
+            inherit system;
+            modules = [
+              self.nixosModules.kodi-gbm
+              {
+                networking.hostName = "kiosk-check";
+                system.stateVersion = "26.05";
+                boot.loader.grub.enable = false;
+                fileSystems."/".device = "/dev/null";
+                fileSystems."/".fsType = "ext4";
+                nixelec.kiosk = {
+                  enable = true;
+                  package = pkgs.kodi-gbm;
+                  homeMenu.hidden = [
+                    "movies"
+                    "tvshows"
+                    "music"
+                    "musicvideos"
+                    "livetv"
+                    "radio"
+                    "games"
+                    "programs"
+                    "pictures"
+                    "videos"
+                    "favourites"
+                    "weather"
+                  ];
+                };
+              }
+            ];
+          };
+
           # Cas négatifs : une dérivation par cas, pour que `nix flake check -L`
           # nomme le cas fautif.
           settingsNegative = nixpkgs.lib.mapAttrs' (
@@ -248,6 +282,37 @@
                 set -euo pipefail
                 test "$restartIfChanged" = "false"
                 test "$restart" = '"always"'
+                touch $out
+              '';
+
+          # Les ids de skin écrits par homeMenu.hidden doivent être ceux
+          # qu'Estuary interroge. Kodi 21 fait un `find` exact sur la map des
+          # skin settings : une casse différente est un no-op silencieux (le
+          # défaut historique : `homemenunopicturesbutton` vs
+          # `HomeMenuNoPicturesButton`).
+          home-menu-ids =
+            pkgs.runCommand "check-home-menu-ids"
+              {
+                script = pkgs.writeText "kodi-settings-script" homeMenuConfig.config.systemd.services.kodi-settings.script;
+                skin = "${kodiWithFixture}/share/kodi/addons/skin.estuary/xml/SkinSettings.xml";
+                expected = toString (builtins.length homeMenuConfig.config.nixelec.kiosk.homeMenu.hidden);
+              }
+              ''
+                set -euo pipefail
+                ids=$(grep -o 'HomeMenuNo[A-Za-z]*' "$script" | sort -u)
+                count=$(printf '%s\n' "$ids" | wc -l)
+                if [ "$count" -ne "$expected" ]; then
+                  echo "homeMenu.hidden : $count id(s) écrit(s), $expected attendu(s) :" >&2
+                  printf '%s\n' "$ids" >&2
+                  exit 1
+                fi
+                for id in $ids; do
+                  if ! grep -q "Skin.HasSetting($id)" "$skin"; then
+                    echo "$id est écrit par homeMenu.hidden mais Estuary ne le lit pas (Skin.HasSetting absent)" >&2
+                    exit 1
+                  fi
+                done
+                echo "homeMenu.hidden : $count id(s) alignés sur Estuary"
                 touch $out
               '';
 

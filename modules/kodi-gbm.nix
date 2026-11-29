@@ -44,19 +44,24 @@ let
   platform = config.nixelec.platform;
 
   # Estuary stores these booleans in addon_data/skin.estuary/settings.xml.
+  # Les ids sont ceux qu'Estuary interroge (`Skin.HasSetting(HomeMenuNo…)`) :
+  # Kodi 21 fait un `find` exact sur la map des skin settings, donc une casse
+  # différente charge une entrée que personne ne relit — le masquage ne fait
+  # rien, sans erreur. Le check `home-menu-ids` du flake compare cette table
+  # aux `Skin.HasSetting()` du skin installé.
   homeMenuSettings = {
-    movies = "homemenunomoviebutton";
-    tvshows = "homemenunotvshowbutton";
-    music = "homemenunomusicbutton";
-    musicvideos = "homemenunomusicvideobutton";
-    livetv = "homemenunotvbutton";
-    radio = "homemenunoradiobutton";
-    games = "homemenunogamesbutton";
-    programs = "homemenunoprogramsbutton";
-    pictures = "homemenunopicturesbutton";
-    videos = "homemenunovideosbutton";
-    favourites = "homemenunofavbutton";
-    weather = "homemenunoweatherbutton";
+    movies = "HomeMenuNoMovieButton";
+    tvshows = "HomeMenuNoTVShowButton";
+    music = "HomeMenuNoMusicButton";
+    musicvideos = "HomeMenuNoMusicVideoButton";
+    livetv = "HomeMenuNoTVButton";
+    radio = "HomeMenuNoRadioButton";
+    games = "HomeMenuNoGamesButton";
+    programs = "HomeMenuNoProgramsButton";
+    pictures = "HomeMenuNoPicturesButton";
+    videos = "HomeMenuNoVideosButton";
+    favourites = "HomeMenuNoFavButton";
+    weather = "HomeMenuNoWeatherButton";
   };
 
   # Kodi CEC adapter values: 13011 follows the TV, 36028 keeps the appliance
