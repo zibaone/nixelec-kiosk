@@ -256,6 +256,29 @@ in
       '';
     };
 
+    disabledAddons = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ ];
+      description = ''
+        Add-on IDs to disable at boot through the local Kodi JSON-RPC socket.
+        Use it when the package set ships an add-on enabled but the appliance
+        must not run it (for example, a service add-on superseded by a native
+        systemd unit).
+      '';
+    };
+
+    kodiHome = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = ''
+        Absolute path of the running Kodi's `KODI_HOME`, used to detect a
+        stale process after a switch: when Kodi still runs from the previous
+        generation, the activation unit restarts it once. Set it when
+        `package` is a wrapper whose store path does not change between
+        generations; `null` disables the reconciliation.
+      '';
+    };
+
     audio = {
       hdmiPcm = lib.mkOption {
         type = lib.types.nullOr lib.types.str;
@@ -958,13 +981,15 @@ in
     # event, so an explicit SetAddonEnabled call is needed. Keep the unit
     # independent from the Kodi restart cycle (no `PartOf=`): on a switch the
     # restart would kill the activation and the switch can return 4.
-    systemd.services.kodi-addons = lib.mkIf (cfg.autoEnableAddons != [ ]) {
-      description = "Enable Kodi add-ons installed by Nix";
+    systemd.services.kodi-addons = lib.mkIf (cfg.autoEnableAddons != [ ] || cfg.disabledAddons != [ ]) {
+      description = "Enable or disable Kodi add-ons installed by Nix";
       wantedBy = [ "multi-user.target" ];
       after = [ "kodi-gbm.service" ];
       serviceConfig = {
         Type = "oneshot";
         RemainAfterExit = true;
+        # The wait loop below lasts up to 180 s (Kodi may be restarting,
+        # especially during a switch): systemd's default 90 s would cut it.
         TimeoutStartSec = 240;
       };
       script = ''
@@ -992,28 +1017,108 @@ in
           ) 2>/dev/null
         }
 
-        ready=0
-        for _ in $(${pkgs.coreutils}/bin/seq 1 90); do
-          if rpc '{"jsonrpc":"2.0","id":0,"method":"JSONRPC.Ping"}' 0 | ${pkgs.gnugrep}/bin/grep -q pong; then
-            ready=1
-            break
-          fi
-          ${pkgs.coreutils}/bin/sleep 2
-        done
-        if [ "$ready" != 1 ]; then
-          echo "JSON-RPC unavailable after 180 s" >&2
-          exit 1
-        fi
+        # Kodi only opens the socket once the interface is up.
+        #
+        # Leave early when Kodi is gone for good: without an HDMI screen,
+        # `kodi-gbm` fails five times then `start-limit-hit`. Waiting 180 s
+        # would hold `multi-user.target` for four minutes and every
+        # `WantedBy=multi-user` unit would look stuck. The unit exits in
+        # success: there is nothing to enable, that is not a failure.
+        waitRpc() {
+          for _ in $(${pkgs.coreutils}/bin/seq 1 90); do
+            if rpc '{"jsonrpc":"2.0","id":0,"method":"JSONRPC.Ping"}' 0 | ${pkgs.gnugrep}/bin/grep -q pong; then
+              return 0
+            fi
+            if ${config.systemd.package}/bin/systemctl is-failed --quiet kodi-gbm.service; then
+              return 2
+            fi
+            ${pkgs.coreutils}/bin/sleep 2
+          done
+          return 1
+        }
 
-        id=1
-        for a in ${lib.escapeShellArgs cfg.autoEnableAddons}; do
-          id=$((id + 1))
-          out=$(rpc "{\"jsonrpc\":\"2.0\",\"id\":$id,\"method\":\"Addons.SetAddonEnabled\",\"params\":{\"addonid\":\"$a\",\"enabled\":true}}" "$id")
-          case "$out" in
-            *'"result":"OK"'*) echo "enabled: $a" ;;
-            *) echo "failed: $a -> $out" >&2 ;;
-          esac
-        done
+        rc=0
+        waitRpc || rc=$?
+        case "$rc" in
+          0) ;;
+          2)
+            echo "kodi-gbm en échec (pas d'écran ?) : add-ons non activés" >&2
+            exit 0
+            ;;
+          *)
+            echo "JSON-RPC indisponible après 180 s" >&2
+            exit 1
+            ;;
+        esac
+
+        ${lib.optionalString (cfg.kodiHome != null) ''
+          # Un `switch` ne redémarre pas Kodi (restartIfChanged=false), donc le
+          # processus peut encore tourner sur l'ancien paquet. On compare le
+          # KODI_HOME du processus à celui de la génération courante ; la
+          # valeur est interpolée plus bas, donc un changement d'env Kodi
+          # change cette unité — que switch-to-configuration redémarre — et on
+          # relance Kodi une seule fois. Au boot les deux valeurs sont égales :
+          # no-op.
+          targetKodiHome=${cfg.kodiHome}
+          mainPid=$(${config.systemd.package}/bin/systemctl show -p MainPID --value kodi-gbm 2>/dev/null || echo 0)
+          runningKodiHome=""
+          if [ -n "$mainPid" ] && [ "$mainPid" != 0 ]; then
+            runningKodiHome=$(${pkgs.coreutils}/bin/tr '\0' '\n' < "/proc/$mainPid/environ" 2>/dev/null \
+              | ${pkgs.gnused}/bin/sed -n 's/^KODI_HOME=//p' || true)
+          fi
+          if [ -n "$runningKodiHome" ] && [ "$runningKodiHome" != "$targetKodiHome" ]; then
+            echo "Kodi tourne sur $runningKodiHome (cible $targetKodiHome) : redémarrage" >&2
+            ${config.systemd.package}/bin/systemctl restart kodi-gbm || true
+            if ! waitRpc; then
+              echo "JSON-RPC indisponible après redémarrage de Kodi" >&2
+              exit 1
+            fi
+          fi
+        ''}
+
+        ${lib.optionalString (cfg.autoEnableAddons != [ ]) ''
+          id=1
+          for a in ${lib.escapeShellArgs cfg.autoEnableAddons}; do
+            id=$((id + 1))
+            # One attempt is not enough: right after Kodi starts, the RPC call
+            # can time out. Three spaced attempts.
+            out=""
+            for _ in 1 2 3; do
+              # The script is generated with `set -e` by NixOS: without the
+              # `|| out=`, a failed RPC kills the unit and the following add-ons
+              # are never enabled.
+              out=$(rpc "{\"jsonrpc\":\"2.0\",\"id\":$id,\"method\":\"Addons.SetAddonEnabled\",\"params\":{\"addonid\":\"$a\",\"enabled\":true}}" "$id") || out=""
+              case "$out" in
+                *'"result":"OK"'*) break ;;
+              esac
+              ${pkgs.coreutils}/bin/sleep 2
+            done
+            case "$out" in
+              *'"result":"OK"'*) echo "enabled: $a" ;;
+              *) echo "failed: $a -> $out" >&2 ;;
+            esac
+          done
+        ''}
+
+        ${lib.optionalString (cfg.disabledAddons != [ ]) ''
+          id=100
+          for a in ${lib.escapeShellArgs cfg.disabledAddons}; do
+            [ -n "$a" ] || continue
+            id=$((id + 1))
+            out=""
+            for _ in 1 2 3; do
+              out=$(rpc "{\"jsonrpc\":\"2.0\",\"id\":$id,\"method\":\"Addons.SetAddonEnabled\",\"params\":{\"addonid\":\"$a\",\"enabled\":false}}" "$id") || out=""
+              case "$out" in
+                *'"result":"OK"'*) break ;;
+              esac
+              ${pkgs.coreutils}/bin/sleep 2
+            done
+            case "$out" in
+              *'"result":"OK"'*) echo "disabled: $a" ;;
+              *) echo "failed (disable): $a -> $out" >&2 ;;
+            esac
+          done
+        ''}
       '';
     };
 
