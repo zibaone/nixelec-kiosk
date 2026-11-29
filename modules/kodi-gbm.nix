@@ -143,6 +143,11 @@ let
     ) cfg.settings
   );
 
+  # Le `share/kodi` que Kodi lit vraiment : `kodiHome` quand il est publié (le
+  # paquet peut être un wrapper sans share/kodi), sinon le paquet assemblé.
+  # Sert au contrôle runtime des ids du canal fichier.
+  kodiRuntimeHome = if cfg.kodiHome != null then cfg.kodiHome else "${kodiPackage}/share/kodi";
+
   # Réglages d'addons : littéraux (`addonSettings`) et bloc lu à l'exécution
   # dans un fichier `id=valeur` (`addonSettingsFile`, typiquement un secret
   # provisionné). Un fichier absent n'empêche pas Kodi de démarrer : ses
@@ -159,27 +164,48 @@ let
       literalLines = lib.concatStrings (
         lib.mapAttrsToList (
           id: value:
-          "        setSettingIn \"$addon_file\" ${lib.escapeShellArg id} ${lib.escapeShellArg (settingValue value)}\n"
+          "        setSettingIn \"$addon_file\" ${lib.escapeShellArg id} ${lib.escapeShellArg (settingValue value)} ${lib.escapeShellArg "${addon}.${id}"}\n"
         ) literals
       );
       fileLines =
         if settingsFile == null then
           ""
         else
-          "        if [ -r ${lib.escapeShellArg settingsFile} ]; then\n"
-          + "          while IFS= read -r line || [ -n \"$line\" ]; do\n"
-          + "            case $line in\n"
-          + "              \"\" | \"#\"*) continue ;;\n"
-          + "            esac\n"
-          + "            setSettingIn \"$addon_file\" \"\${line%%=*}\" \"\${line#*=}\"\n"
-          + "          done < ${lib.escapeShellArg settingsFile}\n"
-          + "        else\n"
-          + "          echo \"kodi-settings: ${settingsFile} absent — réglages de ${addon} non écrits\" >&2\n"
-          + "        fi\n";
+          ''
+            if [ -r ${lib.escapeShellArg settingsFile} ]; then
+              while IFS= read -r line || [ -n "$line" ]; do
+                case $line in
+                  "" | "#"*) continue ;;
+                esac
+                # Ligne sans « = » : jamais écrite comme un id bidon.
+                case $line in
+                  *=*) ;;
+                  *)
+                    echo "kodi-settings: ${addon}: ligne sans « = » ignorée" >&2
+                    kodi_settings_skipped=$((kodi_settings_skipped + 1))
+                    continue
+                    ;;
+                esac
+                id=''${line%%=*}
+                # Id absent de l'XML installé : ignoré, avec avertissement.
+                # Le canal fichier porte les secrets ; le journal ne dit
+                # que l'id, jamais la valeur.
+                if [ -f "$addon_settings_xml" ] && ! ${pkgs.gnugrep}/bin/grep -Fq "id=\"$id\"" "$addon_settings_xml"; then
+                  echo "kodi-settings: ${addon}: id inconnu «$id» ignoré" >&2
+                  kodi_settings_skipped=$((kodi_settings_skipped + 1))
+                  continue
+                fi
+                setSettingIn "$addon_file" "$id" "''${line#*=}" "${addon}.$id"
+              done < ${lib.escapeShellArg settingsFile}
+            else
+              echo "kodi-settings: ${settingsFile} absent — réglages de ${addon} non écrits" >&2
+            fi
+          '';
     in
     ''
               # ${addon}
               addon_file="${cfg.home}/.kodi/userdata/addon_data/${addon}/settings.xml"
+              addon_settings_xml="${kodiRuntimeHome}/addons/${addon}/resources/settings.xml"
               ${pkgs.coreutils}/bin/install -d -o ${cfg.user} -g users -m 0755 "$(${pkgs.coreutils}/bin/dirname "$addon_file")"
               if [ ! -s "$addon_file" ]; then
                 ${pkgs.coreutils}/bin/printf '%s\n' \
@@ -187,9 +213,17 @@ let
                   '<settings version="2">' \
                   '</settings>' > "$addon_file"
                 ${pkgs.coreutils}/bin/chown ${cfg.user}:users "$addon_file"
-                ${pkgs.coreutils}/bin/chmod 0644 "$addon_file"
+                ${pkgs.coreutils}/bin/chmod 0600 "$addon_file"
+              fi
+              if [ ! -f "$addon_settings_xml" ]; then
+                echo "kodi-settings: ${addon}: resources/settings.xml introuvable, ids du canal fichier non vérifiés" >&2
               fi
       ${literalLines}${fileLines}
+              # 0600 : le canal fichier porte des secrets, et addon_data reste
+              # protégé par .kodi en 0700. Le répertoire reste 0755 pour que
+              # l'addon puisse y écrire ses propres fichiers.
+              ${pkgs.coreutils}/bin/chown ${cfg.user}:users "$addon_file"
+              ${pkgs.coreutils}/bin/chmod 0600 "$addon_file"
     ''
   ) addonNames;
 
@@ -267,15 +301,30 @@ let
         echo "kodi-gbm: sonde V4L2 sans format reconnu, liste déclarée conservée"
       else
         echo "kodi-gbm: sonde V4L2 -> codecs non exposés : $avoid"
-        ${pkgs.coreutils}/bin/mkdir -p "$(${pkgs.coreutils}/bin/dirname "$probe_settings")"
-        if [ ! -f "$probe_settings" ]; then
-          printf '%s\n' '<settings version="2">' \
-            "  <setting id=\"avoid_video_codecs\">$avoid</setting>" \
-            '</settings>' > "$probe_settings"
-        elif ${pkgs.gnugrep}/bin/grep -q 'id="avoid_video_codecs"' "$probe_settings"; then
-          ${pkgs.gnused}/bin/sed -i -E 's#(<setting id="avoid_video_codecs"[^>]*>)[^<]*#\1'"$avoid"'#' "$probe_settings"
-        else
-          ${pkgs.gnused}/bin/sed -i "s#</settings>#  <setting id=\"avoid_video_codecs\">$avoid</setting>\n</settings>#" "$probe_settings"
+        # Contrôle runtime : l'id doit exister dans l'addon installé, et la
+        # valeur doit être `none` ou une liste de codecs. Un id inconnu ne
+        # serait qu'un fichier que Kodi ignore ; on le dit et on n'écrit rien.
+        probe_addon_settings="${kodiRuntimeHome}/addons/${cfg.video.probeAddon}/resources/settings.xml"
+        probe_ok=1
+        if ! printf '%s' "$avoid" | ${pkgs.gnugrep}/bin/grep -Eq '^(none|[a-z0-9]+(,[a-z0-9]+)*)$'; then
+          echo "kodi-gbm: sonde V4L2 : valeur « $avoid » invalide, réglage non écrit" >&2
+          probe_ok=0
+        elif [ -f "$probe_addon_settings" ] && ! ${pkgs.gnugrep}/bin/grep -Fq 'id="avoid_video_codecs"' "$probe_addon_settings"; then
+          echo "kodi-gbm: ${cfg.video.probeAddon} ne déclare pas avoid_video_codecs, sonde non écrite" >&2
+          probe_ok=0
+        fi
+        if [ "$probe_ok" -eq 1 ]; then
+          ${pkgs.coreutils}/bin/mkdir -p "$(${pkgs.coreutils}/bin/dirname "$probe_settings")"
+          if [ ! -f "$probe_settings" ]; then
+            printf '%s\n' '<settings version="2">' \
+              "  <setting id=\"avoid_video_codecs\">$avoid</setting>" \
+              '</settings>' > "$probe_settings"
+          elif ${pkgs.gnugrep}/bin/grep -q 'id="avoid_video_codecs"' "$probe_settings"; then
+            ${pkgs.gnused}/bin/sed -i -E 's#(<setting id="avoid_video_codecs"[^>]*>)[^<]*#\1'"$avoid"'#' "$probe_settings"
+          else
+            ${pkgs.gnused}/bin/sed -i "s#</settings>#  <setting id=\"avoid_video_codecs\">$avoid</setting>\n</settings>#" "$probe_settings"
+          fi
+          ${pkgs.coreutils}/bin/chmod 0600 "$probe_settings"
         fi
       fi
     else
@@ -616,8 +665,24 @@ in
         d'éparpiller un identifiant en clair dans la configuration.
 
         Un fichier illisible n'est **pas** fatal : les réglages de ce fichier
-        ne sont pas écrits, l'unité le signale, Kodi démarre. Ces réglages sont
-        posés après `addonSettings`, qu'ils écrasent en cas de doublon.
+        ne sont pas écrits, l'unité le signale, Kodi démarre. Un id inconnu de
+        l'addon ou une ligne sans `=` est ignoré avec un avertissement, jamais
+        écrit comme un id bidon. Ces réglages sont posés après
+        `addonSettings`, qu'ils écrasent en cas de doublon.
+      '';
+    };
+
+    addonSettingsStrict = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = ''
+        Transforme les avertissements du canal fichier (`addonSettingsFile`)
+        en échec de l'unité `kodi-settings` : id inconnu de l'addon, ligne
+        sans `=`. Comme `kodi-gbm` requiert cette unité, Kodi ne démarre pas.
+
+        À réserver à la validation : un secret périmé ou un id retiré d'un
+        addon rend alors le kiosque indisponible au lieu de démarrer avec les
+        réglages littéraux seuls.
       '';
     };
 
@@ -1023,6 +1088,12 @@ in
       script = ''
                 set -euo pipefail
 
+                # Compteur des réglages ignorés (id inconnu, ligne sans « = ») :
+                # `addonSettingsStrict` en fait un échec de l'unité, donc un
+                # kiosque qui ne démarre pas. Le canal fichier porte des
+                # secrets : les messages ne citent jamais la valeur.
+                kodi_settings_skipped=0
+
                 settings="${cfg.home}/.kodi/userdata/guisettings.xml"
                 skin_settings="${cfg.home}/.kodi/userdata/addon_data/skin.estuary/settings.xml"
                 ${lib.optionalString cfg.webServer.enable ''
@@ -1164,9 +1235,20 @@ in
                   file=$1
                   id=$2
                   value=$3
+                  # Libellé du journal : `<addon>.<id>` pour un addon, `<id>`
+                  # pour guisettings. La valeur n'est jamais citée — le canal
+                  # fichier porte des secrets.
+                  label=''${4:-$2}
                   # XPath avec la valeur entre guillemets : un id nu serait lu comme un
                   # nom d'élément et xmlstarlet ne trouverait rien.
                   path="//setting[@id=\"$id\"]"
+                  # Valeur courante : si elle diffère, on force (et on le dit).
+                  # `|| true` : un fichier illisible doit tomber plus bas, sur la
+                  # commande d'écriture, pas dans cette comparaison.
+                  current=$(${pkgs.xmlstarlet}/bin/xmlstarlet sel -t -v "string($path)" "$file" 2>/dev/null || true)
+                  if [ "$current" != "$value" ]; then
+                    echo "kodi-settings: forcé $label"
+                  fi
                   if [ "$(${pkgs.xmlstarlet}/bin/xmlstarlet sel -t -v "count($path)" "$file")" = "0" ]; then
                     # Création **sans** valeur : `--subnode … -v` perd les `&` du texte
                     # (« p&ss » ressort « pss »), alors que `--update -v` les échappe
@@ -1225,10 +1307,22 @@ in
                     '') cfg.homeMenu.hidden
                   )}
                   ${pkgs.coreutils}/bin/chown ${cfg.user}:users "$skin_settings"
-                  ${pkgs.coreutils}/bin/chmod 0644 "$skin_settings"
+                  ${pkgs.coreutils}/bin/chmod 0600 "$skin_settings"
                 ''}
 
         ${addonSettingsScript}
+
+                # Bilan du canal fichier : les réglages ignorés sont nommés un
+                # par un ci-dessus. En strict, l'unité échoue — et comme
+                # `kodi-gbm` la requiert, Kodi ne démarre pas : c'est une
+                # validation, pas un mode de production.
+                if [ "$kodi_settings_skipped" -gt 0 ]; then
+                  echo "kodi-settings: $kodi_settings_skipped réglage(s) ignoré(s) — voir ci-dessus" >&2
+        ${lib.optionalString cfg.addonSettingsStrict ''
+          echo "kodi-settings: addonSettingsStrict = true — unité en échec" >&2
+          exit 1
+        ''}
+                fi
       '';
     };
 
