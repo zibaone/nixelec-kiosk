@@ -1477,6 +1477,7 @@ in
                 | ${pkgs.gnused}/bin/sed "s/.*: *//")
               echo "CEC physical address after: $phys"
             fi
+            printf '%s\n' "$phys" > /run/cec-phys-addr
           '';
         };
 
@@ -1715,16 +1716,20 @@ in
           ${pkgs.coreutils}/bin/install -o ${cfg.user} -g users -m 0644 \
             ${./kodi-cec-adapter.xml} "$file"
         fi
-        # L'adresse physique CEC est celle du port HDMI occupé : le noyau
-        # publie « 1.0.0.0 » pour HDMI 1. On aligne le fichier Kodi
-        # (physical_address=1000, cec_hdmi_port=1) sur cette mesure au lieu
-        # de la coder en dur dans le gabarit.
-        sys="/sys/class/cec/$(${pkgs.coreutils}/bin/basename ${cfg.cec.device})/phys_addr"
-        for _ in $(${pkgs.coreutils}/bin/seq 1 25); do
-          [ -s "$sys" ] && break
-          ${pkgs.coreutils}/bin/sleep 0.2
-        done
-        phys=$(${pkgs.coreutils}/bin/cat "$sys" 2>/dev/null || true)
+        # L'adresse physique CEC est celle du port HDMI occupé. Le noyau ne
+        # l'expose pas dans sysfs sur cette plateforme ; hdmi-cec-reprobe l'a
+        # déjà lue via cec-ctl et déposée dans /run/cec-phys-addr. Repli direct
+        # seulement si Kodi ne tourne pas (au boot, cette unité passe avant lui)
+        # pour ne pas perturber sa revendication d'adresse logique.
+        if [ -s /run/cec-phys-addr ]; then
+          phys=$(${pkgs.coreutils}/bin/cat /run/cec-phys-addr)
+        elif [ -e ${cfg.cec.device} ] && ! ${pkgs.procps}/bin/pgrep -x kodi.bin >/dev/null 2>&1; then
+          phys=$(${pkgs.v4l-utils}/bin/cec-ctl -d ${cfg.cec.device} -S 2>/dev/null \
+            | ${pkgs.gnugrep}/bin/grep -m1 "Physical Address" \
+            | ${pkgs.gnused}/bin/sed "s/.*: *//")
+        else
+          phys=""
+        fi
         if [ -n "$phys" ] && [ "$phys" != "f.f.f.f" ]; then
           pa=$(${pkgs.coreutils}/bin/printf '%s' "$phys" | ${pkgs.coreutils}/bin/tr -d '.')
           port=$(${pkgs.coreutils}/bin/printf '%.1s' "$pa")
