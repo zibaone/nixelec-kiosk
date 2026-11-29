@@ -171,6 +171,11 @@ ci-dessus.
 - **Permissions.** Le 0600 couvre aussi `addon_data/skin.estuary/settings.xml`
   et le fichier écrit par la sonde `avoid_video_codecs` : même contenu
   potentiellement sensible, même règle.
+- **Hors gate : les ids de skin.** `homeMenu.hidden` n'écrit pas un réglage
+  d'addon déclaré (Estuary n'a pas de `resources/settings.xml`) : le gate ne
+  peut pas le couvrir. Un check séparé (`home-menu-ids`) compare les ids
+  écrits aux `Skin.HasSetting(…)` du skin installé — la casse compte, Kodi
+  fait un `find` exact.
 - **Tests.** `tests/test_kodi_settings_gate.py` (unittest) tourne contre le
   vrai cœur Kodi et une fixture `buildKodiAddon` ; le flake ajoute une map
   valide de bout en bout, quatre cas négatifs (id inconnu, texte sur entier,
