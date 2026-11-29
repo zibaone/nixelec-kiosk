@@ -33,6 +33,64 @@
         let
           pkgs = pkgsFor system;
 
+          # Fixture publique du gate : un vrai `buildKodiAddon` (bool, int,
+          # enum, slider, action, type inconnu) assemblé avec le paquet Kodi,
+          # pour que le validateur lise les mêmes chemins qu'en production.
+          fixtureAddon = pkgs.kodi-gbm.packages.buildKodiAddon {
+            pname = "plugin.fixture.settings";
+            namespace = "plugin.fixture.settings";
+            version = "1.0.0";
+            src = ./tests/fixtures;
+          };
+
+          kodiWithFixture = pkgs.kodi-gbm.withPackages (_: [ fixtureAddon ]);
+
+          gate = ./lib/kodi_settings_gate.py;
+
+          # Map valide, mêmes ids que la flotte plus les types de la fixture.
+          fixtureMaps = pkgs.writeText "fixture-maps.json" (
+            builtins.toJSON {
+              settings = {
+                "audiooutput.volumesteps" = 20;
+                "lookandfeel.font" = "Arial";
+                "videoplayer.useprimedecoder" = "true";
+                "videoscreen.limitguisize" = 2;
+              };
+              addonSettings."plugin.fixture.settings" = {
+                "fixture.bool" = true;
+                "fixture.int" = 12;
+                "fixture.enum" = 1;
+                "fixture.slider" = 5;
+                "fixture.text" = "hello";
+              };
+            }
+          );
+
+          # Cas négatifs, de bout en bout dans le binaire : la map doit échouer
+          # en nommant hôte / addon / id / type.
+          negativeMaps = {
+            unknown-id = {
+              settings."kodi.not.a.setting" = 1;
+              addonSettings = { };
+              expect = "kodi.not.a.setting";
+            };
+            text-on-integer = {
+              settings."audiooutput.volumesteps" = "abc";
+              addonSettings = { };
+              expect = "entier attendu";
+            };
+            enum-out-of-range = {
+              settings = { };
+              addonSettings."plugin.fixture.settings"."fixture.enum" = 3;
+              expect = "hors 0..1";
+            };
+            action-with-id = {
+              settings = { };
+              addonSettings."plugin.fixture.settings"."fixture.action" = true;
+              expect = "non inscriptible";
+            };
+          };
+
           # Une configuration NixOS réelle, montée depuis l'exemple : le
           # forçage du drvPath évalue tout le système (unités CEC et réglages
           # compris) sans rien construire.
@@ -53,6 +111,47 @@
               }
             ];
           };
+
+          # Cas négatifs : une dérivation par cas, pour que `nix flake check -L`
+          # nomme le cas fautif.
+          settingsNegative = nixpkgs.lib.mapAttrs' (
+            name: case:
+            nixpkgs.lib.nameValuePair "settings-negative-${name}" (
+              pkgs.runCommand "check-settings-negative-${name}" { nativeBuildInputs = [ pkgs.python3 ]; } ''
+                maps=${
+                  pkgs.writeText "bad-${name}.json" (
+                    builtins.toJSON {
+                      inherit (case) settings addonSettings;
+                    }
+                  )
+                }
+                if output=$(python3 ${gate} \
+                  --host kiosk-check \
+                  --kodi ${kodiWithFixture}/share/kodi \
+                  --maps "$maps" 2>&1); then
+                  echo "le gate a accepté une map invalide (${name}) :" >&2
+                  echo "$output" >&2
+                  exit 1
+                fi
+                case "$output" in
+                  *"kiosk-check"*) ;;
+                  *)
+                    echo "le message ne nomme pas l'hôte : $output" >&2
+                    exit 1
+                    ;;
+                esac
+                case "$output" in
+                  *"${case.expect}"*) ;;
+                  *)
+                    echo "message inattendu pour ${name} (attendu «${case.expect}») :" >&2
+                    echo "$output" >&2
+                    exit 1
+                    ;;
+                esac
+                touch $out
+              ''
+            )
+          ) negativeMaps;
         in
         {
           formatting = pkgs.runCommand "check-nixfmt" { nativeBuildInputs = [ pkgs.nixfmt ]; } ''
@@ -113,7 +212,31 @@
                 test "$restart" = '"always"'
                 touch $out
               '';
+
+          # Map valide de bout en bout dans le binaire.
+          settings-valid = pkgs.runCommand "check-settings-valid" { nativeBuildInputs = [ pkgs.python3 ]; } ''
+            python3 ${gate} \
+              --host kiosk-check \
+              --kodi ${kodiWithFixture}/share/kodi \
+              --maps ${fixtureMaps}
+            touch $out
+          '';
+
+          # Tests unitaires du validateur (stdlib), contre le vrai cœur Kodi et
+          # la fixture : mêmes fichiers que la production.
+          settings-unit =
+            pkgs.runCommand "check-settings-unit"
+              {
+                nativeBuildInputs = [ pkgs.python3 ];
+                KODI_ASSEMBLED = "${kodiWithFixture}/share/kodi";
+                KIOSK_GATE = ./lib/kodi_settings_gate.py;
+              }
+              ''
+                python3 ${./tests/test_kodi_settings_gate.py}
+                touch $out
+              '';
         }
+        // settingsNegative
       );
 
       formatter = nixpkgs.lib.genAttrs checksSystems (system: (pkgsFor system).nixfmt);
