@@ -144,8 +144,13 @@ ci-dessus.
 
 - **Dérivation et nom.** Le module expose `nixelec.kiosk.settingsCheck`
   (`kodi-settings-check-<hôte>`) et la pose dans `system.checks`. Elle dépend
-  du paquet assemblé (`package` + `addons`) et des maps sérialisées en JSON.
-  Le validateur est `lib/kodi_settings_gate.py`, stdlib seulement.
+  du `share/kodi` assemblé et des maps sérialisées en JSON. Le validateur est
+  `lib/kodi_settings_gate.py`, stdlib seulement.
+- **Racine lue = celle que Kodi lit.** `package` peut n'être qu'un lanceur
+  sans `share/kodi` (cas de la flotte HavenOS : `package` est un wrapper et
+  les addons vivent dans le `share/kodi` publié en `kodiHome`). Le gate et le
+  contrôle runtime utilisent donc `kodiHome` quand il est défini, sinon
+  `<package assemblé>/share/kodi` ; les deux lisent la même racine.
 - **Enums du cœur.** Kodi 21 ne déclare aucun `type="enum"` dans
   `system/settings/*.xml` : ses énumérations sont `type="integer"` avec un
   `<constraints><options>` à `<option>` enfants. Le validateur y applique le

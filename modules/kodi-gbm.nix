@@ -84,6 +84,13 @@ let
     }
   );
 
+  # Racine `share/kodi` que Kodi lit vraiment. `package` peut n'être qu'un
+  # lanceur sans `share/kodi` — c'est le cas de la flotte HavenOS : `package`
+  # est le wrapper `kodi` et les addons vivent dans le `share/kodi` que Kodi
+  # reçoit par `KODI_HOME` (publié ici en `kodiHome`). Le gate et le contrôle
+  # runtime des ids lisent donc la même racine.
+  kodiShareHome = if cfg.kodiHome != null then cfg.kodiHome else "${kodiPackage}/share/kodi";
+
   # Gate build-time : lit les XML du paquet assemblé (cœur + addons) et refuse
   # un id inconnu, un type non inscriptible ou une valeur que Kodi ne saurait
   # pas parser. Posé dans `system.checks`, donc construit avec le toplevel :
@@ -97,7 +104,7 @@ let
       ''
         python3 ${../lib/kodi_settings_gate.py} \
           --host ${lib.escapeShellArg hostLabel} \
-          --kodi ${kodiPackage}/share/kodi \
+          --kodi ${kodiShareHome} \
           --maps ${settingsMaps}
         touch $out
       '';
@@ -142,11 +149,6 @@ let
       "        setSetting ${lib.escapeShellArg id} ${lib.escapeShellArg (settingValue value)}\n"
     ) cfg.settings
   );
-
-  # Le `share/kodi` que Kodi lit vraiment : `kodiHome` quand il est publié (le
-  # paquet peut être un wrapper sans share/kodi), sinon le paquet assemblé.
-  # Sert au contrôle runtime des ids du canal fichier.
-  kodiRuntimeHome = if cfg.kodiHome != null then cfg.kodiHome else "${kodiPackage}/share/kodi";
 
   # Réglages d'addons : littéraux (`addonSettings`) et bloc lu à l'exécution
   # dans un fichier `id=valeur` (`addonSettingsFile`, typiquement un secret
@@ -205,7 +207,7 @@ let
     ''
               # ${addon}
               addon_file="${cfg.home}/.kodi/userdata/addon_data/${addon}/settings.xml"
-              addon_settings_xml="${kodiRuntimeHome}/addons/${addon}/resources/settings.xml"
+              addon_settings_xml="${kodiShareHome}/addons/${addon}/resources/settings.xml"
               ${pkgs.coreutils}/bin/install -d -o ${cfg.user} -g users -m 0755 "$(${pkgs.coreutils}/bin/dirname "$addon_file")"
               if [ ! -s "$addon_file" ]; then
                 ${pkgs.coreutils}/bin/printf '%s\n' \
@@ -304,7 +306,7 @@ let
         # Contrôle runtime : l'id doit exister dans l'addon installé, et la
         # valeur doit être `none` ou une liste de codecs. Un id inconnu ne
         # serait qu'un fichier que Kodi ignore ; on le dit et on n'écrit rien.
-        probe_addon_settings="${kodiRuntimeHome}/addons/${cfg.video.probeAddon}/resources/settings.xml"
+        probe_addon_settings="${kodiShareHome}/addons/${cfg.video.probeAddon}/resources/settings.xml"
         probe_ok=1
         if ! printf '%s' "$avoid" | ${pkgs.gnugrep}/bin/grep -Eq '^(none|[a-z0-9]+(,[a-z0-9]+)*)$'; then
           echo "kodi-gbm: sonde V4L2 : valeur « $avoid » invalide, réglage non écrit" >&2

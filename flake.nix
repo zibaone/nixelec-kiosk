@@ -106,8 +106,14 @@
                 fileSystems."/".fsType = "ext4";
                 nixelec.kiosk = {
                   enable = true;
-                  package = pkgs.kodi-gbm;
-                  addons = _: [ fixtureAddon ];
+                  # Forme de la flotte : `package` est un lanceur sans
+                  # share/kodi, le paquet assemblé est publié par kodiHome.
+                  # Sans ça, un gate qui lit package/share/kodi passerait ici
+                  # et échouerait sur un vrai hôte.
+                  package = pkgs.writeShellScriptBin "kodi" ''
+                    exec ${kodiWithFixture}/bin/kodi "$@"
+                  '';
+                  kodiHome = "${kodiWithFixture}/share/kodi";
                   settings = {
                     "audiooutput.volumesteps" = 20;
                     "lookandfeel.font" = "Arial";
