@@ -91,6 +91,38 @@
             };
           };
 
+          # Une configuration NixOS réelle, avec le fixture : c'est la
+          # dérivation que le module pose dans system.checks qui est
+          # construite, pas une copie de sa logique.
+          settingsConfig = nixpkgs.lib.nixosSystem {
+            inherit system;
+            modules = [
+              self.nixosModules.kodi-gbm
+              {
+                networking.hostName = "kiosk-check";
+                system.stateVersion = "26.05";
+                boot.loader.grub.enable = false;
+                fileSystems."/".device = "/dev/null";
+                fileSystems."/".fsType = "ext4";
+                nixelec.kiosk = {
+                  enable = true;
+                  package = pkgs.kodi-gbm;
+                  addons = _: [ fixtureAddon ];
+                  settings = {
+                    "audiooutput.volumesteps" = 20;
+                    "lookandfeel.font" = "Arial";
+                    "videoplayer.useprimedecoder" = "true";
+                    "videoscreen.limitguisize" = 2;
+                  };
+                  addonSettings."plugin.fixture.settings" = {
+                    "fixture.bool" = true;
+                    "fixture.enum" = 1;
+                  };
+                };
+              }
+            ];
+          };
+
           # Une configuration NixOS réelle, montée depuis l'exemple : le
           # forçage du drvPath évalue tout le système (unités CEC et réglages
           # compris) sans rien construire.
@@ -221,6 +253,26 @@
               --maps ${fixtureMaps}
             touch $out
           '';
+
+          # La dérivation posée par le module dans system.checks, construite
+          # pour de vrai : c'est elle qui fait échouer le build du toplevel.
+          settings-gate =
+            pkgs.runCommand "check-settings-gate"
+              {
+                nativeBuildInputs = [ settingsConfig.config.nixelec.kiosk.settingsCheck ];
+                checks = builtins.toJSON (map (d: d.name) settingsConfig.config.system.checks);
+              }
+              ''
+                set -euo pipefail
+                case "$checks" in
+                  *kodi-settings-check-kiosk-check*) ;;
+                  *)
+                    echo "system.checks ne porte pas kodi-settings-check-kiosk-check : $checks" >&2
+                    exit 1
+                    ;;
+                esac
+                touch $out
+              '';
 
           # Tests unitaires du validateur (stdlib), contre le vrai cœur Kodi et
           # la fixture : mêmes fichiers que la production.

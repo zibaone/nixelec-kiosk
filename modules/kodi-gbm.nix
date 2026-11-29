@@ -71,6 +71,37 @@ let
   # paths and the published cache stay valid.
   kodiPackage = if cfg.addons == null then cfg.package else cfg.package.withPackages cfg.addons;
 
+  # Nom d'hôte dans les messages du gate : un check est construit par hôte, un
+  # échec doit dire lequel.
+  hostLabel = if config.networking.hostName == "" then "kiosk" else config.networking.hostName;
+
+  # Maps sérialisées pour le validateur. Le canal fichier n'y entre pas : il
+  # porte les secrets, le gate ne lit que `settings` et `addonSettings`.
+  settingsMaps = pkgs.writeText "kodi-settings-maps-${hostLabel}.json" (
+    builtins.toJSON {
+      settings = cfg.settings;
+      addonSettings = cfg.addonSettings;
+    }
+  );
+
+  # Gate build-time : lit les XML du paquet assemblé (cœur + addons) et refuse
+  # un id inconnu, un type non inscriptible ou une valeur que Kodi ne saurait
+  # pas parser. Posé dans `system.checks`, donc construit avec le toplevel :
+  # un id faux arrête le build avant tout déploiement. `just gate` (éval seule)
+  # ne le voit pas ; `just check-settings <hôte>` construit cette dérivation.
+  settingsCheck =
+    pkgs.runCommand "kodi-settings-check-${hostLabel}"
+      {
+        nativeBuildInputs = [ pkgs.python3 ];
+      }
+      ''
+        python3 ${../lib/kodi_settings_gate.py} \
+          --host ${lib.escapeShellArg hostLabel} \
+          --kodi ${kodiPackage}/share/kodi \
+          --maps ${settingsMaps}
+        touch $out
+      '';
+
   # Which windowing a Kodi package can serve is not published: `kodi`,
   # `kodi-gbm` and `kodi-wayland` all carry `name = "kodi-<version>"`, and the
   # selected platform list only lives in the derivation's `preConfigure`
@@ -333,6 +364,23 @@ in
         Function that receives the Kodi package set and returns extra add-ons,
         for example `kodi: with kodi; [ inputstream-adaptive ]`.
         When null, `package` is used unchanged.
+      '';
+    };
+
+    settingsCheck = lib.mkOption {
+      type = lib.types.package;
+      readOnly = true;
+      description = ''
+        Dérivation qui vérifie `settings` et `addonSettings` contre les XML du
+        paquet Kodi assemblé (`resources/settings.xml` des addons,
+        `system/settings/settings.xml` et `linux.xml`). Elle est posée dans
+        {option}`system.checks` : un id inconnu, un type non inscriptible ou
+        une valeur non parseable fait échouer le build du toplevel, avant tout
+        déploiement.
+
+        `just gate` (éval seule) ne la voit pas ; la boucle de développement
+        construit cette seule dérivation (`just check-settings <hôte>` dans le
+        profil de flotte), pas le toplevel.
       '';
     };
 
@@ -787,6 +835,12 @@ in
   };
 
   config = lib.mkIf cfg.enable {
+    # Gate des réglages : construit avec le toplevel (dépendance de build),
+    # donc un id faux arrête le déploiement ; il ne laisse aucune trace dans
+    # le système construit.
+    nixelec.kiosk.settingsCheck = settingsCheck;
+    system.checks = [ settingsCheck ];
+
     assertions = [
       {
         assertion =
