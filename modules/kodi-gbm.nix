@@ -1695,7 +1695,10 @@ in
     systemd.services.kodi-cec-defaults = lib.mkIf (cfg.cec.enable && cfg.cec.manageAdapterSettings) {
       description = "Set the Kodi CEC adapter defaults";
       wantedBy = [ "multi-user.target" ];
-      after = [ "kodi-settings.service" ];
+      after = [
+        "kodi-settings.service"
+        "hdmi-cec-reprobe.service"
+      ];
       before = [ "kodi-gbm.service" ];
       serviceConfig = {
         Type = "oneshot";
@@ -1711,6 +1714,28 @@ in
         if [ ! -s "$file" ]; then
           ${pkgs.coreutils}/bin/install -o ${cfg.user} -g users -m 0644 \
             ${./kodi-cec-adapter.xml} "$file"
+        fi
+        # L'adresse physique CEC est celle du port HDMI occupé : le noyau
+        # publie « 1.0.0.0 » pour HDMI 1. On aligne le fichier Kodi
+        # (physical_address=1000, cec_hdmi_port=1) sur cette mesure au lieu
+        # de la coder en dur dans le gabarit.
+        sys="/sys/class/cec/$(${pkgs.coreutils}/bin/basename ${cfg.cec.device})/phys_addr"
+        for _ in $(${pkgs.coreutils}/bin/seq 1 25); do
+          [ -s "$sys" ] && break
+          ${pkgs.coreutils}/bin/sleep 0.2
+        done
+        phys=$(${pkgs.coreutils}/bin/cat "$sys" 2>/dev/null || true)
+        if [ -n "$phys" ] && [ "$phys" != "f.f.f.f" ]; then
+          pa=$(${pkgs.coreutils}/bin/printf '%s' "$phys" | ${pkgs.coreutils}/bin/tr -d '.')
+          port=$(${pkgs.coreutils}/bin/printf '%.1s' "$pa")
+          case "$port" in
+            1|2|3|4)
+              ${pkgs.gnused}/bin/sed -i \
+                "s|\\(id=\"physical_address\" value=\"\\)[0-9a-fA-F]*\"|\\1$pa\"|" "$file"
+              ${pkgs.gnused}/bin/sed -i \
+                "s|\\(id=\"cec_hdmi_port\" value=\"\\)[0-9]*\"|\\1$port\"|" "$file"
+              ;;
+          esac
         fi
         ${pkgs.gnused}/bin/sed -i \
           's|\(id="standby_pc_on_tv_standby" value="\)[0-9]*"|\1${cecStandbyValue}"|' "$file"
