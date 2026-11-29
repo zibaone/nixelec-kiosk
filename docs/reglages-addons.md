@@ -136,3 +136,38 @@ nommant l'id plutôt que de choisir silencieusement.
 - Les défauts par hôte : si le besoin apparaît, c'est un patch de paquet par
   hôte, pas une troisième map.
 - Le déploiement de flotte et l'OTA iroh : autre chantier.
+
+## 8. Notes de mise en œuvre (2026-11-29)
+
+Précisions que l'implémentation a dû fixer ; elles ne changent aucune décision
+ci-dessus.
+
+- **Dérivation et nom.** Le module expose `nixelec.kiosk.settingsCheck`
+  (`kodi-settings-check-<hôte>`) et la pose dans `system.checks`. Elle dépend
+  du paquet assemblé (`package` + `addons`) et des maps sérialisées en JSON.
+  Le validateur est `lib/kodi_settings_gate.py`, stdlib seulement.
+- **Enums du cœur.** Kodi 21 ne déclare aucun `type="enum"` dans
+  `system/settings/*.xml` : ses énumérations sont `type="integer"` avec un
+  `<constraints><options>` à `<option>` enfants. Le validateur y applique le
+  même contrôle 0..n-1 que pour un `enum` d'addon, plus `<minimum>` /
+  `<maximum>` quand ils sont numériques. Un `options` qui est un *nom* de
+  liste (`shutdownstates`) n'est pas résolu : rien n'est validé pour cet id.
+- **Type inconnu = échec.** Un `type` absent de la table §5 n'est pas deviné :
+  le gate échoue en le nommant. Un nouvel usage se règle en étendant la table
+  (une ligne), pas en acceptant au hasard.
+- **Conflit de type.** Il n'est signalé que pour un id présent dans une map :
+  linux.xml redéclare des ids de `settings.xml` sans répéter leur type
+  (`videoscreen.fakefullscreen`), ce n'est pas un conflit.
+- **Contrôle runtime des ids.** Le canal fichier est vérifié contre
+  `<kodiHome>/addons/<addon>/resources/settings.xml`. Si ce fichier est
+  absent (paquet wrapper sans `share/kodi`), les ids ne sont pas vérifiés et
+  l'unité le dit ; le warn+skip de la ligne malformée reste, lui, toujours
+  actif.
+- **Permissions.** Le 0600 couvre aussi `addon_data/skin.estuary/settings.xml`
+  et le fichier écrit par la sonde `avoid_video_codecs` : même contenu
+  potentiellement sensible, même règle.
+- **Tests.** `tests/test_kodi_settings_gate.py` (unittest) tourne contre le
+  vrai cœur Kodi et une fixture `buildKodiAddon` ; le flake ajoute une map
+  valide de bout en bout, quatre cas négatifs (id inconnu, texte sur entier,
+  enum hors plage, action avec id) et la construction de la dérivation du
+  module, pour vérifier le câblage dans `system.checks`.

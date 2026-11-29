@@ -608,7 +608,8 @@ in
         `lookandfeel.font`, c'est l'`id` du `fontset` du skin (`Arial`, pas
         « Arial based ») ; pour `locale.use24hourclock`, `24hours` ; pour
         `locale.temperatureunit`, `c`. Un identifiant que Kodi ne connaît pas
-        est écrit sans effet — rien ne le valide ici.
+        est refusé au build par {option}`nixelec.kiosk.settingsCheck` (type
+        attendu dans le message), jamais écrit à l'aveugle.
       '';
     };
 
@@ -642,9 +643,10 @@ in
 
         Les ids sont ceux du `resources/settings.xml` de l'addon (par exemple
         `xtream.ip`, `xtream.username`, `xtream.password` pour
-        `plugin.video.xtream`). Poser un réglage ici en fait la source de
-        vérité : une modification faite dans l'interface Kodi est écrasée au
-        démarrage suivant.
+        `plugin.video.xtream`), vérifiés au build par
+        {option}`nixelec.kiosk.settingsCheck`. Poser un réglage ici en fait la
+        source de vérité : une modification faite dans l'interface Kodi est
+        écrasée au démarrage suivant.
       '';
     };
 
