@@ -167,6 +167,10 @@ let
   # l'interface. On ne le pose donc que s'il est absent.
   xmlEscape = lib.replaceStrings [ "&" "<" ">" "\"" "'" ] [ "&amp;" "&lt;" "&gt;" "&quot;" "&apos;" ];
 
+  # `kodiHome` est nullOr : les règles d'icônes ne sont générées que si
+  # l'utilisateur a fourni le vrai share/kodi (assertion plus bas).
+  kodiHome = if cfg.kodiHome == null then "" else cfg.kodiHome;
+
   sourcesXml = pkgs.writeText "kodi-sources.xml" ''
     <?xml version="1.0" encoding="UTF-8" standalone="yes" ?>
     <sources>
@@ -379,6 +383,51 @@ in
       '';
     };
 
+    downloadDir = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = ''
+        Directory created for downloads, owned by the kiosk user. The add-on
+        that consumes it (for example sendtokodi) still needs its own setting
+        and symlink: this option only owns the generic directory.
+      '';
+    };
+
+    addonIcons = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ ];
+      example = lib.literalExpression ''[ "plugin.video.xtream" ]'';
+      description = ''
+        Add-on IDs whose `resources/media/icon_3d.png` is linked into
+        `/run/kodi-addon-icons` at boot and on every switch. Requires
+        `kodiHome` (the real Kodi `share/kodi`), because `package` may be a
+        wrapper without `share/kodi`.
+      '';
+    };
+
+    keymaps = lib.mkOption {
+      type = lib.types.attrsOf lib.types.path;
+      default = { };
+      example = lib.literalExpression "{ remote = ./kodi-keymaps/remote.xml; }";
+      description = ''
+        Keymap files linked into `userdata/keymaps/<name>.xml` at boot and on
+        every switch. Kodi reads them at startup; the links are reapplied so a
+        switch takes effect without touching the user data.
+      '';
+    };
+
+    widevine = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = ''
+        Link the nixpkgs Widevine CDM at the historical Linux path
+        (`userdata/cdm/libwidevinecdm.so`). The link is bootstrapping only
+        (`L`, not `L+`): inputstreamhelper replaces it with its own version
+        once an add-on asks for it. The unfree predicate for `widevine-cdm`
+        stays in the consuming configuration.
+      '';
+    };
+
     audio = {
       hdmiPcm = lib.mkOption {
         type = lib.types.nullOr lib.types.str;
@@ -581,6 +630,17 @@ in
         default = "plugin.video.sendtokodi";
         description = "Add-on whose `avoid_video_codecs` setting receives the probe result.";
       };
+
+      disableAsyncFence = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = ''
+          Set `KODI_GBM_DISABLE_ASYNC_FENCE=1` for Kodi. The upstream
+          asynchronous-EGL-fence path leaks one fd per non-duplicable fence on
+          panfrost; the `nix-v4l2-request` patch reads this variable and falls
+          back to blocking commits (Kodi 20 behaviour).
+        '';
+      };
     };
 
     webServer = {
@@ -776,6 +836,14 @@ in
           nixelec.kiosk.windowing at its default "gbm".
         '';
       }
+      {
+        assertion = cfg.addonIcons == [ ] || cfg.kodiHome != null;
+        message = ''
+          nixelec.kiosk.addonIcons needs nixelec.kiosk.kodiHome: the icon
+          links are built from the real Kodi `share/kodi`, and `package` may
+          be a wrapper (a launcher) without that directory.
+        '';
+      }
     ];
 
     # Hardware watchdog: PID 1 pings it, so a hard hang restarts the appliance
@@ -837,7 +905,10 @@ in
         # d'imports à chaque invocation. Mesuré sur la N5 : 8–11 s par
         # lancement de greffon, contre 2,2 s avec un cache chaud — assez pour
         # geler l'interface à chaque changement de chaîne.
-        Environment = [ "PYTHONPYCACHEPREFIX=${cfg.home}/.cache/kodi-pycache" ];
+        Environment = [
+          "PYTHONPYCACHEPREFIX=${cfg.home}/.cache/kodi-pycache"
+        ]
+        ++ lib.optional cfg.video.disableAsyncFence "KODI_GBM_DISABLE_ASYNC_FENCE=1";
         TTYPath = "/dev/tty1";
         TTYReset = "yes";
         TTYVHangup = "yes";
@@ -1648,10 +1719,35 @@ in
       '';
     };
 
+    # Répertoires et liens qui appartiennent au kiosque, pas à une carte :
+    # cache Mesa/pycache, téléchargements, icônes d'addons, keymaps, CDM.
     systemd.tmpfiles.rules = [
       "d ${cfg.home} 0700 ${cfg.user} users -"
       "d ${cfg.home}/.kodi 0755 ${cfg.user} users -"
       "d /var/lib/pipewire 0700 ${cfg.user} users -"
+      "d ${cfg.home}/.cache 0700 ${cfg.user} users -"
+    ]
+    ++ lib.optionals (cfg.downloadDir != null) [
+      "d ${cfg.downloadDir} 0755 ${cfg.user} users -"
+    ]
+    ++ lib.optionals (cfg.addonIcons != [ ]) [
+      "d /run/kodi-addon-icons 0775 ${cfg.user} users -"
+    ]
+    ++ map (
+      ns:
+      "L+ /run/kodi-addon-icons/${ns}.png - - - - ${kodiHome}/addons/${ns}/resources/media/icon_3d.png"
+    ) cfg.addonIcons
+    ++ lib.optionals (cfg.keymaps != { }) [
+      "d ${cfg.home}/.kodi/userdata/keymaps 0755 ${cfg.user} users -"
+    ]
+    ++ lib.mapAttrsToList (
+      name: path: "L+ ${cfg.home}/.kodi/userdata/keymaps/${name}.xml - - - - ${path}"
+    ) cfg.keymaps
+    ++ lib.optionals cfg.widevine [
+      "d ${cfg.home}/.kodi/cdm 0755 ${cfg.user} users -"
+      "L ${cfg.home}/.kodi/cdm/libwidevinecdm.so - - - - ${pkgs.widevine-cdm}/share/google/chrome/WidevineCdm/_platform_specific/${
+        if pkgs.stdenv.hostPlatform.isAarch64 then "linux_arm64" else "linux_x64"
+      }/libwidevinecdm.so"
     ];
 
     networking.useNetworkd = lib.mkDefault true;
