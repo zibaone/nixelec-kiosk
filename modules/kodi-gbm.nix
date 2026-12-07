@@ -340,7 +340,10 @@ let
   '';
 in
 {
-  imports = [ ./platform.nix ];
+  imports = [
+    ./platform.nix
+    ./kodi-audio-route.nix
+  ];
 
   options.nixelec.kiosk = {
     enable = lib.mkEnableOption "Kodi GBM kiosk, without a compositor";
@@ -565,6 +568,36 @@ in
 
           Leave null on a board without an analog output: Kodi then keeps its
           own default device.
+        '';
+      };
+
+      autoSelect = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = ''
+          Point Kodi at the HDMI output when the connected sink advertises
+          audio, and at the analog jack otherwise.
+
+          The decision reads the kernel ELD (`/proc/asound/card*/eld#*`): a
+          television publishes at least one short audio descriptor
+          (`sad_count > 0`), a monitor without speakers publishes none. It runs
+          before Kodi starts, and again on every DRM hotplug through udev,
+          where Kodi's sink is switched live over JSON-RPC (measured: no
+          restart needed).
+
+          Requires {option}`audio.analogDevice`. PipeWire is disabled: it would
+          hold the SoC codec and answer the ALSA `default` PCM itself, making
+          the choice inoperative.
+        '';
+      };
+
+      hdmiDevice = lib.mkOption {
+        type = lib.types.str;
+        default = "default";
+        description = ''
+          ALSA PCM used when the HDMI sink advertises audio. Kodi is then
+          pointed at `ALSA:<value>`; route `default` to the HDMI card with the
+          host's `alsaDefaultPcm` (H616/H618: `hw:1,0`).
         '';
       };
     };
@@ -922,6 +955,13 @@ in
         message = "nixelec.kiosk.webServer.passwordFile must be set when the web server is enabled.";
       }
       {
+        assertion = !cfg.audio.autoSelect || cfg.audio.analogDevice != null;
+        message = ''
+          nixelec.kiosk.audio.autoSelect needs nixelec.kiosk.audio.analogDevice:
+          it is the fallback when the HDMI sink advertises no audio.
+        '';
+      }
+      {
         assertion = !cfg.cec.enable || !cfg.cec.reprobeOnBoot || cfg.cec.driver != null;
         message = ''
           nixelec.kiosk.cec.reprobeOnBoot needs a kernel CEC driver: set
@@ -1194,7 +1234,7 @@ in
                     -d "//setting[@id='lookandfeel.soundskin']/@default"
                   ''}
                 )
-                ${lib.optionalString (cfg.audio.hdmiPcm != null) ''
+                ${lib.optionalString (cfg.audio.hdmiPcm != null && !cfg.audio.autoSelect) ''
                   # Sink brut exposé par le kiosque : on le nomme explicitement, sinon
                   # Kodi choisit « Default » et suit le sink par défaut de PipeWire.
                   args+=(
@@ -1202,7 +1242,7 @@ in
                     -d "//setting[@id='audiooutput.audiodevice']/@default"
                   )
                 ''}
-                ${lib.optionalString (cfg.audio.hdmiPcm == null && cfg.audio.analogDevice != null) ''
+                ${lib.optionalString (cfg.audio.hdmiPcm == null && cfg.audio.analogDevice != null && !cfg.audio.autoSelect) ''
                   # Pas de carte son HDMI sur cette carte : on sort en ALSA direct
                   # sur le codec analogique. Laisser le `PIPEWIRE:alsa_output.hdmi`
                   # hérité d'une génération précédente rendrait *toutes* les
@@ -1339,6 +1379,10 @@ in
                 fi
       '';
     };
+
+    # Sortie audio choisie d'après l'ELD du HDMI : voir ./kodi-audio-route.nix
+    # (module séparé, pour que `services.udev.extraRules` fusionne avec la
+    # règle CEC au lieu d'entrer en conflit d'attribut).
 
     # Kodi leaves add-ons installed by Nix disabled: there was no install
     # event, so an explicit SetAddonEnabled call is needed. Keep the unit
@@ -1530,7 +1574,10 @@ in
     # système : le lien survit au GC et la bascule refonctionne.
     system.extraDependencies = [ config.systemd.units."rtkit-daemon.service".unit ];
     services.pipewire = {
-      enable = true;
+      # L'auto-sélection parle ALSA en direct : PipeWire garderait le codec et
+      # répondrait lui-même au PCM `default`, donc le choix serait inopérant
+      # (mesuré sur la H96 le 2026-11-19). `mkDefault` laisse l'hôte forcer.
+      enable = lib.mkDefault (!cfg.audio.autoSelect);
       alsa.enable = true;
       pulse.enable = true;
     };
