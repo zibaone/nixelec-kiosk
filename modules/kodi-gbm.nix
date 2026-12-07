@@ -1242,16 +1242,19 @@ in
                     -d "//setting[@id='audiooutput.audiodevice']/@default"
                   )
                 ''}
-                ${lib.optionalString (cfg.audio.hdmiPcm == null && cfg.audio.analogDevice != null && !cfg.audio.autoSelect) ''
-                  # Pas de carte son HDMI sur cette carte : on sort en ALSA direct
-                  # sur le codec analogique. Laisser le `PIPEWIRE:alsa_output.hdmi`
-                  # hérité d'une génération précédente rendrait *toutes* les
-                  # sorties muettes (le sink n'existe pas).
-                  args+=(
-                    -u "//setting[@id='audiooutput.audiodevice']" -v "ALSA:${cfg.audio.analogDevice}"
-                    -d "//setting[@id='audiooutput.audiodevice']/@default"
-                  )
-                ''}
+                ${lib.optionalString
+                  (cfg.audio.hdmiPcm == null && cfg.audio.analogDevice != null && !cfg.audio.autoSelect)
+                  ''
+                    # Pas de carte son HDMI sur cette carte : on sort en ALSA direct
+                    # sur le codec analogique. Laisser le `PIPEWIRE:alsa_output.hdmi`
+                    # hérité d'une génération précédente rendrait *toutes* les
+                    # sorties muettes (le sink n'existe pas).
+                    args+=(
+                      -u "//setting[@id='audiooutput.audiodevice']" -v "ALSA:${cfg.audio.analogDevice}"
+                      -d "//setting[@id='audiooutput.audiodevice']/@default"
+                    )
+                  ''
+                }
                 ${lib.optionalString cfg.webServer.enable ''
                   if [ "''${webserver:-0}" = 1 ]; then
                     args+=(

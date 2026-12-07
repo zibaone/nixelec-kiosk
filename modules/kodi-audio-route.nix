@@ -9,7 +9,12 @@
 # et `services.udev.extraRules` est une option `lines` — deux définitions dans
 # le même module seraient un conflit d'attribut, alors que deux modules
 # fusionnent.
-{ config, lib, pkgs, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 
 let
   cfg = config.nixelec.kiosk;
