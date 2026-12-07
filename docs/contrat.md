@@ -142,6 +142,27 @@ du plafond, le noyau plafonne en silence et le watchdog ne protège plus ce
 qu'on croit. Les formes non numériques (`1min`, `500ms`) ne sont pas
 comparées.
 
+### Sortie audio : une seule à la fois, choisie par l'ELD
+
+Kodi ne pilote qu'un sink à la fois. « Activer les deux » veut dire dupliquer le
+flux dans PipeWire (`pw-loopback`) : deux horloges, donc un écho audible dès que
+la télé et l'ampli sont branchés ensemble, et PipeWire tient le codec — c'est
+pourquoi `audio.hdmiPcm` et `audio.analogDevice` sont exclusifs.
+
+`audio.autoSelect` choisit à la place, d'après l'ELD que le noyau lit sur le
+sink : un téléviseur annonce au moins un format audio (`sad_count > 0` dans
+`/proc/asound/card*/eld#*`), un moniteur sans haut-parleurs n'en annonce aucun
+(mesuré sur un HP E23 G4 : `speakers [0x0]`, `sad_count 0`). Le choix tombe sur
+`ALSA:<hdmiDevice>` ou `ALSA:<analogDevice>`, est écrit dans `guisettings.xml`
+avant `kodi-gbm`, et rejoué à chaque hotplug DRM par `udev` → JSON-RPC
+(vérifié : Kodi rouvre son sink sans redémarrer).
+
+Quand `autoSelect` est actif, PipeWire est coupé (`mkDefault`) : il répondrait
+lui-même au PCM `default` et garderait `card0`, donc le choix serait sans
+effet — c'est le piège mesuré sur la H96 le 2026-11-19. Sur H616/H618, le codec
+analogique exige en plus le patch noyau DAPM, sinon toute écriture PCM part en
+`-EIO` sans message noyau.
+
 ### Rendu
 
 Rien à choisir ici. Panfrost (GLES 3.1) et lima (GLES 2.0) tournent tous deux
