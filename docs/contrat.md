@@ -168,3 +168,35 @@ analogique exige en plus le patch noyau DAPM, sinon toute écriture PCM part en
 Rien à choisir ici. Panfrost (GLES 3.1) et lima (GLES 2.0) tournent tous deux
 en GBM avec Mesa et en zéro-copie ; Kodi retombe seul sur son rendu GLES 2.
 Le seul écart qui compte est le **paquet**, pas le GPU.
+
+## Diagnostic runtime — contrat de statut (2026-12-20)
+
+Ajout daté, issu de l'audit transversal. Aucun démon de supervision supplémen­
+taire : un outil ponctuel et un statut exposé par le runtime suffisent.
+
+Cinq états, du plus faible au plus fort :
+
+| État | Signification |
+|---|---|
+| `absent` | aucun périphérique compatible ou pilote indisponible |
+| `présent` | périphérique existant, capacités V4L2 lisibles |
+| `initialisé` | FFmpeg a ouvert le décodeur et négocié les formats |
+| `en_utilisation` | Kodi reçoit des frames DRM PRIME, moteur matériel actif |
+| `dégradé` | échec de synchronisation, erreur d'initialisation ou repli logiciel |
+
+Sources à croiser, sans les réduire à un booléen `hardware = true` :
+
+| Information | Source |
+|---|---|
+| Paquet Kodi | store path et version |
+| Version FFmpeg | binaire réellement chargé |
+| Render node | sysfs DRM et FD ouvert |
+| Périphérique V4L2 | media controller et liens |
+| Formats OUTPUT / CAPTURE | `ENUM_FMT` |
+| Décodeur choisi | logs FFmpeg / Kodi |
+| Frames DRM PRIME | logs d'import et de mapping |
+| Repli CPU | logs de sélection |
+| Synchronisation | état des fences et erreurs |
+
+`probeV4L2` ne teste que les formats de sortie : la présence de `S265` ne
+prouve ni la négociation FFmpeg, ni l'import Kodi, ni le décodage matériel.
