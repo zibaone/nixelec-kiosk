@@ -70,9 +70,13 @@ fi
 
 if [[ $hdmi_audio == 1 ]]; then
   device="ALSA:${hdmi_device}"
+  # Kodi n'accepte pas `ALSA:default` sans etiquette : sans `|...` il retombe
+  # sur la premiere carte enumerée (le codec analogique, sans jack sur H96 #2).
+  [[ $device != *'|'* ]] && device="${device}|HDMI"
   reason="HDMI sink advertises audio"
 else
   device="ALSA:${analog_device}"
+  [[ $device != *'|'* ]] && device="${device}|Analog"
   reason="HDMI sink advertises no audio, or no ELD"
 fi
 
