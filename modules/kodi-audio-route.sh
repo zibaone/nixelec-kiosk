@@ -41,13 +41,14 @@ read_eld() {
     # Sur les noyaux 7.3+ (sun8i-dw-hdmi), /proc/asound/card*/eld#*
     # n'expose pas monitor_present ni eld_valid : eld_version >= 0x2 avec
     # sad_count > 0 établit que le TV annonce des formats audio HDMI.
-    # Sans cette branche, kodi-audio-route bascule à tort sur l'analogique
-    # (aucun jack branché sur H96 #2) et Kodi boucle en snd_pcm_writei -5.
-    if [[ -n ${present:-} ]]; then
-      [[ ${present:-0} == 1 && ${valid:-0} == 1 ]] || continue
-    else
+    # Ce repli ne s'applique que si les DEUX champs sont absents : si
+    # eld_valid=0 est présent (même sans monitor_present), l'ELD est invalide.
+    if [[ -z ${present:-} && -z ${valid:-} ]]; then
       [[ ${ver:-} =~ ^0x[0-9a-fA-F]+$ ]] || continue
       (( ver >= 2 )) || continue
+    else
+      [[ ${present:-0} == 1 ]] || continue
+      [[ -z ${valid:-} || ${valid} == 1 ]] || continue
     fi
     if [[ ${sads:-0} =~ ^[0-9]+$ ]] && (( sads > 0 )); then
       hdmi_audio=1
