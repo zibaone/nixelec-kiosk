@@ -38,6 +38,7 @@ let
     KIOSK_ANALOG_DEVICE = cfg.audio.analogDevice;
     KIOSK_WEB_USER = cfg.webServer.username;
     KIOSK_WEB_PORT = toString cfg.webServer.port;
+    KIOSK_ELD_CARD = if cfg.audio.eldCard == null then "" else toString cfg.audio.eldCard;
   };
 in
 {

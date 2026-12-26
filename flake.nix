@@ -241,6 +241,28 @@
                 touch $out
               '';
 
+          # Suite shell du routage audio/ELD : fixtures multi-cartes, repli
+          # strict ELD, XML manquant/invalide/en échec d'écriture, JSON-RPC
+          # échappé. Exécutée par `nix flake check`, sans matériel ni NixOS.
+          audio-route =
+            pkgs.runCommand "check-kodi-audio-route"
+              {
+                nativeBuildInputs = [
+                  pkgs.bash
+                  pkgs.coreutils
+                  pkgs.gawk
+                  pkgs.gnused
+                  pkgs.xmlstarlet
+                  pkgs.curl
+                  pkgs.python3
+                ];
+                KIOSK_AUDIO_ROUTE = "${self}/modules/kodi-audio-route.sh";
+              }
+              ''
+                set -euo pipefail
+                bash ${./tests/test_kodi_audio_route.sh} 2>&1 | tee $out
+              '';
+
           # CEC : les trois unités existent, et le module noyau chargé est
           # celui que l'exemple publie comme fait — jamais un nom en dur ici.
           cec-wiring =

@@ -600,6 +600,18 @@ in
           host's `alsaDefaultPcm` (H616/H618: `hw:1,0`).
         '';
       };
+
+      eldCard = lib.mkOption {
+        type = lib.types.nullable lib.types.int;
+        default = null;
+        description = ''
+          Index de la carte ALSA (`/proc/asound/cardN`) dont l'ELD décide de la
+          sortie audio. Avec `audio.hdmiDevice = "hw:N,M"`, l'index N est déduit
+          automatiquement ; avec `default`, renseigner `1` sur H616/H618 où
+          `alsaDefaultPcm` route `default` vers `hw:1,0`. Sans valeur, toutes
+          les cartes exposant un ELD sont parcourues.
+        '';
+      };
     };
 
     settingsLevel = lib.mkOption {
