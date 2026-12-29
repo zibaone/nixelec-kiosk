@@ -1861,6 +1861,22 @@ in
         # `settle_and_verify` already performs; when that fails the module
         # reload below is the remaining rung.
 
+        # An HPD impulse can transiently clear the logical address while the
+        # physical address stays valid (measured on the N5: PA 2.0.0.0,
+        # mask 0x0000 followed by a clean 0x0002 with no intervention). Give
+        # libCEC up to 15 s to re-claim it before paying for a Kodi stop and
+        # a module reload, so a TV waking up does not cut the programme.
+        tries=0
+        while [ "$tries" -lt 15 ]; do
+          tries=$((tries + 1))
+          ${pkgs.coreutils}/bin/sleep 1
+          if cec_has_la && cec_owned_by_libcec; then
+            echo "CEC logical address back on its own after $tries s (mask $(cec_la_mask)), Kodi left running"
+            ${pkgs.coreutils}/bin/rm -f "$stamp"
+            exit 0
+          fi
+        done
+
         # After an HDMI HPD burst the controller can stay in
         # CEC_STAT_ERROR_INIT, so restarting Kodi is not enough. Reloading the
         # module re-initialises the block and lets Kodi claim the address again.
